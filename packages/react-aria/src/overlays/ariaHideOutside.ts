@@ -33,10 +33,30 @@ let refCountMap = new WeakMap<Element, number>();
 interface ObserverWrapper {
   visibleNodes: Set<Element>;
   hiddenNodes: Set<Element>;
+  revealedNodes: Set<Element>;
+  setHidden: (element: Element, hidden: boolean) => void;
   observe: () => void;
   disconnect: () => void;
 }
 let observerStack: Array<ObserverWrapper> = [];
+
+// The most recent call that hid or revealed an element decides whether it is hidden.
+function getLatestCall(element: Element): ObserverWrapper | undefined {
+  for (let i = observerStack.length - 1; i >= 0; i--) {
+    let call = observerStack[i];
+    if (call.hiddenNodes.has(element) || call.revealedNodes.has(element)) {
+      return call;
+    }
+  }
+}
+
+// Remembers which call set the current mark, so it is always removed the way it was added.
+let markedBy = new WeakMap<Element, ObserverWrapper['setHidden']>();
+
+function reveal(element: Element) {
+  markedBy.get(element)?.(element, false);
+  markedBy.delete(element);
+}
 
 /**
  * Hides all elements in the DOM outside the given targets from screen readers using aria-hidden,
@@ -54,6 +74,7 @@ export function ariaHideOutside(targets: Element[], options?: AriaHideOutsideOpt
   let shouldUseInert = opts?.shouldUseInert && supportsInert;
   let visibleNodes = new Set<Element>(targets);
   let hiddenNodes = new Set<Element>();
+  let revealedNodes = new Set<Element>();
 
   let getHidden = (element: Element) => {
     return shouldUseInert && element instanceof windowObj.HTMLElement
@@ -154,8 +175,9 @@ export function ariaHideOutside(targets: Element[], options?: AriaHideOutsideOpt
       return;
     }
 
-    if (refCount === 0) {
+    if (!markedBy.has(node)) {
       setHidden(node, true);
+      markedBy.set(node, setHidden);
     }
 
     hiddenNodes.add(node);
@@ -166,6 +188,20 @@ export function ariaHideOutside(targets: Element[], options?: AriaHideOutsideOpt
   // disconnect it so the new on takes over.
   if (observerStack.length) {
     observerStack[observerStack.length - 1].disconnect();
+  }
+
+  // A target may be inside a container that an earlier call hid, e.g. a dialog opened from a
+  // popover into a separate overlay container. Reveal those ancestors while this call is active.
+  // walk() then hides their other children.
+  for (let target of targets) {
+    let node: Element | null = target;
+    while (node) {
+      if (refCountMap.has(node)) {
+        revealedNodes.add(node);
+        reveal(node);
+      }
+      node = node === root ? null : getParentElement(node);
+    }
   }
 
   walk(root);
@@ -254,6 +290,8 @@ export function ariaHideOutside(targets: Element[], options?: AriaHideOutsideOpt
   let observerWrapper: ObserverWrapper = {
     visibleNodes,
     hiddenNodes,
+    revealedNodes,
+    setHidden,
     observe() {
       observer.observe(root, {childList: true, subtree: true});
     },
@@ -278,7 +316,7 @@ export function ariaHideOutside(targets: Element[], options?: AriaHideOutsideOpt
         continue;
       }
       if (count === 1) {
-        setHidden(node, false);
+        reveal(node);
         refCountMap.delete(node);
       } else {
         refCountMap.set(node, count - 1);
@@ -293,6 +331,17 @@ export function ariaHideOutside(targets: Element[], options?: AriaHideOutsideOpt
       }
     } else {
       observerStack.splice(observerStack.indexOf(observerWrapper), 1);
+    }
+
+    // Reapply the decision of the remaining calls to elements that were revealed.
+    for (let node of [...hiddenNodes, ...revealedNodes]) {
+      let call = refCountMap.has(node) ? getLatestCall(node) : undefined;
+      if (call?.revealedNodes.has(node)) {
+        reveal(node);
+      } else if (call && !markedBy.has(node)) {
+        call.setHidden(node, true);
+        markedBy.set(node, call.setHidden);
+      }
     }
   };
 }

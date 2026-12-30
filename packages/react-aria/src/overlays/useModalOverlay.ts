@@ -15,7 +15,7 @@ import {AriaOverlayProps, useOverlay} from './useOverlay';
 import {DOMAttributes, RefObject} from '@react-types/shared';
 import {mergeProps} from '../utils/mergeProps';
 import {OverlayTriggerState} from 'react-stately/useOverlayTriggerState';
-import {useEffect} from 'react';
+import {useLayoutEffect} from '../utils/useLayoutEffect';
 import {useOverlayFocusContain} from './Overlay';
 import {usePreventScroll} from './usePreventScroll';
 
@@ -83,7 +83,8 @@ export function useModalOverlay(
   useOverlayFocusContain();
 
   let {isEntering} = props;
-  useEffect(() => {
+  // Runs before the dialog focuses itself, which fails while its container is still inert.
+  useLayoutEffect(() => {
     if (state.isOpen && ref.current) {
       if (isEntering) {
         // Prevent a parent modal from hiding this one while it is entering.

@@ -14,6 +14,7 @@ import {act, fireEvent, pointerMap, render} from '@react-spectrum/test-utils-int
 import {Button} from '../src/Button';
 import {Dialog, DialogTrigger} from '../src/Dialog';
 import {ListBox, ListBoxItem} from '../src/ListBox';
+import {Modal, ModalOverlay} from '../src/Modal';
 import {OverlayArrow} from '../src/OverlayArrow';
 import {Popover} from '../src/Popover';
 import {Pressable} from 'react-aria/Pressable';
@@ -404,5 +405,52 @@ describe('Popover', () => {
 
     let dialog = getByRole('dialog');
     expect(dialog).toBeInTheDocument();
+  });
+
+  it('keeps a dialog opened from a popover usable in a separate container', async () => {
+    let layer = document.createElement('div');
+    document.body.appendChild(layer);
+    let onPress = jest.fn();
+
+    let {getByRole} = render(
+      <DialogTrigger>
+        <Button>Open popover</Button>
+        <Popover>
+          <Dialog aria-label="Settings">
+            <DialogTrigger>
+              <Button>Delete</Button>
+              <UNSAFE_PortalProvider getContainer={() => layer}>
+                <ModalOverlay>
+                  <Modal>
+                    <Dialog aria-label="Confirm">
+                      <Button onPress={onPress}>Confirm delete</Button>
+                    </Dialog>
+                  </Modal>
+                </ModalOverlay>
+              </UNSAFE_PortalProvider>
+            </DialogTrigger>
+          </Dialog>
+        </Popover>
+      </DialogTrigger>
+    );
+
+    await user.click(getByRole('button', {name: 'Open popover'}));
+    act(() => jest.runAllTimers());
+    await user.click(getByRole('button', {name: 'Delete'}));
+    act(() => jest.runAllTimers());
+
+    expect(layer).not.toHaveAttribute('aria-hidden');
+    await user.click(getByRole('button', {name: 'Confirm delete'}));
+    expect(onPress).toHaveBeenCalledTimes(1);
+
+    await user.keyboard('{Escape}');
+    act(() => jest.runAllTimers());
+    expect(layer).toHaveAttribute('aria-hidden', 'true');
+    expect(getByRole('button', {name: 'Delete'})).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    act(() => jest.runAllTimers());
+    expect(layer).not.toHaveAttribute('aria-hidden');
+    layer.remove();
   });
 });

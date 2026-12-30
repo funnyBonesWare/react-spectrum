@@ -421,6 +421,142 @@ describe('ariaHideOutside', function () {
     expect(() => getByRole('button')).not.toThrow();
   });
 
+  it('should show a nested target inside a container that an earlier call hid', function () {
+    let {getByTestId, getByRole, queryByRole} = render(
+      <>
+        <button>Outside</button>
+        <div data-testid="popover">Popover</div>
+        <div data-testid="layer">
+          <div role="dialog">Dialog</div>
+          <input type="checkbox" />
+        </div>
+      </>
+    );
+
+    let layer = getByTestId('layer');
+    let outside = getByRole('button');
+    let dialog = getByRole('dialog');
+
+    let revert1 = ariaHideOutside([getByTestId('popover')]);
+    expect(layer).toHaveAttribute('aria-hidden', 'true');
+
+    let revert2 = ariaHideOutside([dialog]);
+    expect(getByRole('dialog')).toBe(dialog);
+    expect(queryByRole('checkbox')).toBeNull();
+    expect(queryByRole('button')).toBeNull();
+
+    revert2();
+    expect(layer).toHaveAttribute('aria-hidden', 'true');
+    expect(queryByRole('dialog')).toBeNull();
+
+    revert1();
+    expect(layer).not.toHaveAttribute('aria-hidden');
+    expect(outside).not.toHaveAttribute('aria-hidden');
+    expect(getByRole('checkbox')).not.toHaveAttribute('aria-hidden');
+  });
+
+  it('should show a target that an earlier call hid', function () {
+    let {getAllByRole} = render(
+      <>
+        <button>First</button>
+        <button>Second</button>
+      </>
+    );
+
+    let [first, second] = getAllByRole('button');
+    let revert1 = ariaHideOutside([first]);
+    let revert2 = ariaHideOutside([second]);
+    expect(second).not.toHaveAttribute('aria-hidden');
+    expect(first).toHaveAttribute('aria-hidden', 'true');
+
+    revert2();
+    expect(second).toHaveAttribute('aria-hidden', 'true');
+    expect(first).not.toHaveAttribute('aria-hidden');
+
+    revert1();
+    expect(second).not.toHaveAttribute('aria-hidden');
+  });
+
+  describe('with inert', function () {
+    let ariaHideOutsideInert;
+    beforeAll(() => {
+      // JSDOM does not support inert, and support is checked when the module loads.
+      Object.defineProperty(HTMLElement.prototype, 'inert', {
+        configurable: true,
+        get() {
+          return this.hasAttribute('inert');
+        },
+        set(value) {
+          this.toggleAttribute('inert', value);
+        }
+      });
+      jest.isolateModules(() => {
+        ({ariaHideOutside: ariaHideOutsideInert} = require('../../src/overlays/ariaHideOutside'));
+      });
+    });
+
+    afterAll(() => {
+      delete HTMLElement.prototype.inert;
+    });
+
+    function renderLayers() {
+      let {getByTestId} = render(
+        <>
+          <div data-testid="popover">Popover</div>
+          <div data-testid="layer">
+            <div data-testid="dialog">Dialog</div>
+          </div>
+          <div data-testid="other">Other</div>
+        </>
+      );
+      return ['popover', 'layer', 'dialog', 'other'].map(id => getByTestId(id));
+    }
+
+    it('should restore the container after a call without inert opens and closes on top', function () {
+      let [popover, layer, dialog, other] = renderLayers();
+
+      let revertPopover = ariaHideOutsideInert([popover], {shouldUseInert: true});
+      expect(layer).toHaveAttribute('inert');
+
+      let revertDialog = ariaHideOutsideInert([dialog], {shouldUseInert: true});
+      expect(layer).not.toHaveAttribute('inert');
+
+      let revertOther = ariaHideOutsideInert([other]);
+      expect(layer).toHaveAttribute('aria-hidden', 'true');
+
+      revertOther();
+      expect(layer).not.toHaveAttribute('aria-hidden');
+      expect(layer).not.toHaveAttribute('inert');
+
+      revertDialog();
+      expect(layer).toHaveAttribute('inert');
+
+      revertPopover();
+      for (let element of [popover, layer, dialog, other]) {
+        expect(element).not.toHaveAttribute('inert');
+        expect(element).not.toHaveAttribute('aria-hidden');
+      }
+    });
+
+    it('should not leave anything hidden when inert and aria-hidden calls close in order', function () {
+      let [popover, layer, dialog, other] = renderLayers();
+
+      let revert1 = ariaHideOutsideInert([popover], {shouldUseInert: true});
+      let revert2 = ariaHideOutsideInert([popover]);
+      let revert3 = ariaHideOutsideInert([dialog], {shouldUseInert: true});
+      expect(layer).not.toHaveAttribute('inert');
+      expect(layer).not.toHaveAttribute('aria-hidden');
+
+      revert3();
+      revert2();
+      revert1();
+      for (let element of [popover, layer, dialog, other]) {
+        expect(element).not.toHaveAttribute('inert');
+        expect(element).not.toHaveAttribute('aria-hidden');
+      }
+    });
+  });
+
   it('work when called multiple times and restored out of order', function () {
     let {getByRole, getAllByRole} = render(
       <>
